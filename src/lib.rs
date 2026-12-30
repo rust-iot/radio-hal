@@ -96,8 +96,8 @@ pub struct BasicInfo {
 impl Default for BasicInfo {
     fn default() -> Self {
         Self {
-            rssi: core::i16::MIN,
-            lqi: core::u16::MIN,
+            rssi: i16::MIN,
+            lqi: u16::MIN,
         }
     }
 }

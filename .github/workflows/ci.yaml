@@ -1,0 +1,65 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  clippy:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout sources
+      uses: actions/checkout@v7
+    - name: Install Rust (stable)
+      uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        components: clippy
+        # the action denies warnings by default, the crate is not warning-free yet
+        build-warnings: warn
+    - name: Clippy
+      run: cargo clippy
+  format:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout sources
+      uses: actions/checkout@v7
+    - name: Install Rust (stable)
+      uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        components: rustfmt
+        cache: false
+    - name: Check Format
+      run: cargo fmt --all -- --check
+  no-std:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout sources
+      uses: actions/checkout@v7
+    - name: Install Rust (stable)
+      uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        target: thumbv6m-none-eabi
+        build-warnings: warn
+    - name: Build
+      run: cargo build --target thumbv6m-none-eabi
+  test:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout sources
+      uses: actions/checkout@v7
+    - name: Install Rust (stable)
+      uses: actions-rust-lang/setup-rust-toolchain@v2
+      with:
+        build-warnings: warn
+    - name: Test
+      run: cargo test
+    - name: Test (features)
+      run: cargo test --features std,nonblocking,mock,helpers,tokio,thiserror

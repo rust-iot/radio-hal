@@ -13,12 +13,11 @@ use embedded_hal::delay::DelayNs;
 
 #[cfg(feature = "defmt")]
 use defmt::debug;
+#[cfg(not(feature = "defmt"))]
+use log::debug;
 
 #[cfg(feature = "clap")]
 use clap::Parser;
-
-#[cfg(feature = "std")]
-use std::string::ToString;
 
 use crate::{Receive, State, Transmit};
 
@@ -70,12 +69,12 @@ impl<E> From<E> for BlockingError<E> {
 ```
 # use radio::*;
 # use radio::mock::*;
-use radio::{BlockingTransmit, BlockingOptions};
+use radio::blocking::{BlockingTransmit, BlockingOptions};
 
 # let mut radio = MockRadio::new(&[
 #    Transaction::start_transmit(vec![0xaa, 0xbb], None),
 #    Transaction::check_transmit(Ok(false)),
-#    Transaction::delay_us(100),
+#    Transaction::delay_ns(100_000),
 #    Transaction::check_transmit(Ok(true)),
 # ]);
 # 
@@ -115,7 +114,6 @@ where
         loop {
             // Check for transmit complete
             if self.check_transmit()? {
-                #[cfg(any(feature = "log", feature = "defmt"))]
                 debug!("Blocking send complete");
                 break;
             }
@@ -123,7 +121,6 @@ where
             // Update poll time and timeout if overrun
             c += tx_options.poll_interval.as_micros();
             if c > t {
-                #[cfg(any(feature = "log", feature = "defmt"))]
                 debug!("Blocking send timeout");
                 return Err(BlockingError::Timeout);
             }
@@ -139,12 +136,12 @@ where
 /// Blocking receive function implemented over `radio::Receive` using the provided `BlockingOptions`
 /// and radio-internal `DelayUs` impl to poll for completion
 #[cfg_attr(
-    feature = "mock",
+    all(feature = "mock", feature = "thiserror"),
     doc = r##"
 ```
 # use radio::*;
 # use radio::mock::*;
-use radio::{BlockingReceive, BlockingOptions};
+use radio::blocking::{BlockingReceive, BlockingOptions};
 
 let data = [0xaa, 0xbb];
 let info = BasicInfo::new(-81, 0);
@@ -152,7 +149,7 @@ let info = BasicInfo::new(-81, 0);
 # let mut radio = MockRadio::new(&[
 #    Transaction::start_receive(None),
 #    Transaction::check_receive(true, Ok(false)),
-#    Transaction::delay_us(100),
+#    Transaction::delay_ns(100_000),
 #    Transaction::check_receive(true, Ok(true)),
 #    Transaction::get_received(Ok((data.to_vec(), info.clone()))),
 # ]);
@@ -207,7 +204,6 @@ where
 
             c += rx_options.poll_interval.as_micros();
             if c > t {
-                #[cfg(any(feature = "log", feature = "defmt"))]
                 debug!("Blocking receive timeout");
                 return Err(BlockingError::Timeout);
             }
@@ -255,7 +251,6 @@ where
             // Timeout eventually
             c += options.poll_interval.as_micros();
             if c > t {
-                #[cfg(any(feature = "log", feature = "defmt"))]
                 debug!("Blocking receive timeout");
                 return Err(BlockingError::Timeout);
             }
