@@ -3,13 +3,17 @@
 //! ## <https://github.com/rust-iot/radio-hal>
 //! ## Copyright 2020-2022 Ryan Kurte
 
+#[cfg(all(feature = "pcap", target_family = "unix"))]
 use std::ffi::CString;
-use std::fs::{File, OpenOptions};
+#[cfg(feature = "pcap")]
+use std::fs::File;
+#[cfg(all(feature = "pcap", target_family = "unix"))]
+use std::fs::OpenOptions;
 use std::prelude::v1::*;
+#[cfg(feature = "pcap")]
 use std::string::String;
+#[cfg(feature = "pcap")]
 use std::time::SystemTime;
-
-use libc::{self};
 
 // helpers are std-only, so always log via `log`
 use log::{debug, info};
@@ -19,8 +23,9 @@ use embedded_hal::delay::DelayNs;
 use humantime::Duration as HumanDuration;
 
 use byteorder::{ByteOrder, NetworkEndian};
+#[cfg(feature = "pcap")]
 use pcap_file::{
-    pcap::{PcapHeader, PcapPacket, PcapWriter},
+    pcap::{PcapHeader, PcapPacket, PcapWriteError, PcapWriter},
     DataLink,
 };
 use rolling_stats::Stats;
@@ -29,6 +34,41 @@ use crate::{
     blocking::{BlockingError, BlockingOptions, BlockingReceive, BlockingTransmit},
     Power, Receive, ReceiveInfo, Rssi, Transmit,
 };
+
+/// Errors returned by the helper operations
+#[derive(Debug)]
+#[non_exhaustive]
+#[cfg_attr(feature = "thiserror", derive(thiserror::Error))]
+pub enum HelperError<E> {
+    /// Error from the underlying radio
+    #[cfg_attr(feature = "thiserror", error("Radio: {0}"))]
+    Radio(E),
+
+    /// Timeout in a blocking radio operation
+    #[cfg_attr(feature = "thiserror", error("Timeout"))]
+    Timeout,
+
+    /// Error opening or writing the PCAP capture file / pipe
+    #[cfg(feature = "pcap")]
+    #[cfg_attr(feature = "thiserror", error("Pcap: {0}"))]
+    Pcap(PcapWriteError),
+}
+
+impl<E> From<BlockingError<E>> for HelperError<E> {
+    fn from(e: BlockingError<E>) -> Self {
+        match e {
+            BlockingError::Inner(e) => HelperError::Radio(e),
+            BlockingError::Timeout => HelperError::Timeout,
+        }
+    }
+}
+
+#[cfg(feature = "pcap")]
+impl<E> From<PcapWriteError> for HelperError<E> {
+    fn from(e: PcapWriteError) -> Self {
+        HelperError::Pcap(e)
+    }
+}
 
 /// Basic operations supported by the helpers package
 #[derive(Clone, Parser, PartialEq, Debug)]
@@ -54,7 +94,7 @@ pub enum Operation {
     LinkTest(PingPongOptions),
 }
 
-pub fn do_operation<T, I, E>(radio: &mut T, operation: Operation) -> Result<(), BlockingError<E>>
+pub fn do_operation<T, I, E>(radio: &mut T, operation: Operation) -> Result<(), HelperError<E>>
 where
     T: Transmit<Error = E>
         + Power<Error = E>
@@ -72,7 +112,7 @@ where
         Operation::Transmit(options) => do_transmit(radio, options)?,
         Operation::Receive(options) => do_receive(radio, &mut buff, options).map(|_| ())?,
         Operation::Echo(options) => do_echo(radio, &mut buff, options).map(|_| ())?,
-        Operation::Rssi(options) => do_rssi(radio, options).map(|_| ())?,
+        Operation::Rssi(options) => do_rssi(radio, options).map_err(HelperError::Radio)?,
         Operation::LinkTest(options) => do_ping_pong(radio, options).map(|_| ())?,
         //_ => warn!("unsuppored command: {:?}", opts.command),
     }
@@ -130,6 +170,7 @@ pub struct ReceiveOptions {
     #[clap(long = "continuous")]
     pub continuous: bool,
 
+    #[cfg(feature = "pcap")]
     #[clap(flatten)]
     pub pcap_options: PcapOptions,
 
@@ -137,8 +178,9 @@ pub struct ReceiveOptions {
     pub blocking_options: BlockingOptions,
 }
 
+/// Configuration for PCAP capture output
+#[cfg(feature = "pcap")]
 #[derive(Clone, Parser, PartialEq, Debug)]
-
 pub struct PcapOptions {
     /// Create and write capture output to a PCAP file
     #[clap(long, group = "1")]
@@ -149,13 +191,15 @@ pub struct PcapOptions {
     pub pcap_pipe: Option<String>,
 }
 
+#[cfg(feature = "pcap")]
 impl PcapOptions {
-    pub fn open(&self) -> Result<Option<PcapWriter<File>>, std::io::Error> {
+    /// Open the configured PCAP file or pipe (if any) and write the PCAP header
+    pub fn open(&self) -> Result<Option<PcapWriter<File>>, PcapWriteError> {
         // Open file or pipe if specified
         let pcap_file = match (&self.pcap_file, &self.pcap_pipe) {
             // Open as file
             (Some(file), None) => {
-                let f = File::create(file)?;
+                let f = File::create(file).map_err(PcapWriteError::Io)?;
                 Some(f)
             }
             // Open as pipe
@@ -165,27 +209,30 @@ impl PcapOptions {
                 let _ = std::fs::remove_file(pipe);
 
                 // Create pipe
-                let n = CString::new(pipe.as_str()).unwrap();
+                let n = CString::new(pipe.as_str())
+                    .map_err(|e| PcapWriteError::Io(std::io::Error::from(e)))?;
                 let status = unsafe { libc::mkfifo(n.as_ptr(), 0o644) };
-
-                // Manual status code handling
-                // TODO: return io::Error
                 if status != 0 {
-                    panic!("Error creating fifo: {}", status);
+                    return Err(PcapWriteError::Io(std::io::Error::last_os_error()));
                 }
 
                 // Open pipe
                 let f = OpenOptions::new()
                     .write(true)
                     .open(pipe)
-                    .expect("Error opening PCAP pipe");
+                    .map_err(PcapWriteError::Io)?;
 
                 Some(f)
             }
 
             (None, None) => None,
 
-            _ => unimplemented!(),
+            _ => {
+                return Err(PcapWriteError::Io(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "unsupported PCAP output configuration",
+                )))
+            }
         };
 
         info!("pcap pipe open, awaiting connection");
@@ -202,8 +249,7 @@ impl PcapOptions {
                 };
 
                 // Write header
-                let w = PcapWriter::with_header(f, h).expect("Error writing to PCAP file");
-                Some(w)
+                Some(PcapWriter::with_header(f, h)?)
             }
         };
 
@@ -216,44 +262,44 @@ pub fn do_receive<T, I, E>(
     radio: &mut T,
     mut buff: &mut [u8],
     options: ReceiveOptions,
-) -> Result<usize, E>
+) -> Result<usize, HelperError<E>>
 where
     T: Receive<Info = I, Error = E> + DelayNs,
     I: std::fmt::Debug,
     E: std::fmt::Debug,
 {
     // Create and open pcap file for writing
-    let mut pcap_writer = options
-        .pcap_options
-        .open()
-        .expect("Error opening pcap file / pipe");
+    #[cfg(feature = "pcap")]
+    let mut pcap_writer = options.pcap_options.open()?;
 
     // Start receive mode
-    radio.start_receive()?;
+    radio.start_receive().map_err(HelperError::Radio)?;
 
     loop {
-        if radio.check_receive(true)? {
-            let (n, i) = radio.get_received(&mut buff)?;
+        if radio.check_receive(true).map_err(HelperError::Radio)? {
+            let (n, i) = radio.get_received(&mut buff).map_err(HelperError::Radio)?;
 
             match std::str::from_utf8(&buff[0..n as usize]) {
                 Ok(s) => info!("Received: '{}' info: {:?}", s, i),
                 Err(_) => info!("Received: '{:02x?}' info: {:?}", &buff[0..n as usize], i),
             }
 
+            #[cfg(feature = "pcap")]
             if let Some(p) = &mut pcap_writer {
                 let t = SystemTime::now()
                     .duration_since(SystemTime::UNIX_EPOCH)
                     .unwrap();
 
-                p.write_packet(&PcapPacket::new(t, n as u32, &buff[0..n]))
-                    .expect("Error writing pcap file");
+                let packet =
+                    PcapPacket::new(t, n as u32, &buff[0..n]).map_err(PcapWriteError::from)?;
+                p.write_packet(&packet)?;
             }
 
             if !options.continuous {
                 return Ok(n);
             }
 
-            radio.start_receive()?;
+            radio.start_receive().map_err(HelperError::Radio)?;
         }
 
         radio.delay_us(options.blocking_options.poll_interval.as_micros() as u32);
@@ -478,4 +524,108 @@ where
     }
 
     Ok(link_info)
+}
+
+#[cfg(all(test, feature = "mock"))]
+mod tests {
+    use std::vec;
+
+    use super::*;
+    use crate::{
+        mock::{MockError, MockRadio, Transaction},
+        BasicInfo,
+    };
+
+    fn receive_options() -> ReceiveOptions {
+        ReceiveOptions {
+            continuous: false,
+            #[cfg(feature = "pcap")]
+            pcap_options: PcapOptions {
+                pcap_file: None,
+                pcap_pipe: None,
+            },
+            blocking_options: BlockingOptions::default(),
+        }
+    }
+
+    #[test]
+    fn receive_returns_packet() {
+        let data = vec![0xaa, 0xbb, 0xcc];
+        let mut radio = MockRadio::new(&[
+            Transaction::start_receive(None),
+            Transaction::check_receive(true, Ok(true)),
+            Transaction::get_received(Ok((data.clone(), BasicInfo::new(-81, 0)))),
+        ]);
+
+        let mut buff = [0u8; 128];
+        let n = do_receive(&mut radio, &mut buff, receive_options()).unwrap();
+
+        assert_eq!(&buff[..n], &data[..]);
+        radio.done();
+    }
+
+    #[test]
+    fn receive_returns_radio_error() {
+        let mut radio = MockRadio::new(&[Transaction::start_receive(Some(MockError::Timeout))]);
+
+        let mut buff = [0u8; 128];
+        let res = do_receive(&mut radio, &mut buff, receive_options());
+
+        assert!(matches!(res, Err(HelperError::Radio(MockError::Timeout))));
+        radio.done();
+    }
+
+    #[cfg(feature = "pcap")]
+    #[test]
+    fn receive_writes_pcap_file() {
+        use pcap_file::pcap::PcapReader;
+
+        let path = std::env::temp_dir().join(format!("radio-hal-{}.pcap", std::process::id()));
+        let data = vec![0x01, 0x02, 0x03, 0x04];
+
+        let mut radio = MockRadio::new(&[
+            Transaction::start_receive(None),
+            Transaction::check_receive(true, Ok(true)),
+            Transaction::get_received(Ok((data.clone(), BasicInfo::new(-81, 0)))),
+        ]);
+
+        let mut options = receive_options();
+        options.pcap_options.pcap_file = Some(path.to_str().unwrap().to_string());
+
+        let mut buff = [0u8; 128];
+        let n = do_receive(&mut radio, &mut buff, options).unwrap();
+        assert_eq!(n, data.len());
+        radio.done();
+
+        // Read the capture back and check header and packet
+        let mut reader = PcapReader::new(File::open(&path).unwrap()).unwrap();
+        assert_eq!(reader.header().datalink, DataLink::IEEE802_15_4);
+
+        let packet = reader.next_packet().unwrap().unwrap().into_owned();
+        assert_eq!(packet.orig_len() as usize, data.len());
+        assert_eq!(packet.data(), &data[..]);
+        assert!(reader.next_packet().is_none());
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[cfg(feature = "pcap")]
+    #[test]
+    fn receive_returns_pcap_open_error() {
+        let path = std::env::temp_dir()
+            .join(format!("radio-hal-missing-{}", std::process::id()))
+            .join("capture.pcap");
+
+        // Radio must not be touched if the capture cannot be opened
+        let mut radio = MockRadio::new(&[]);
+
+        let mut options = receive_options();
+        options.pcap_options.pcap_file = Some(path.to_str().unwrap().to_string());
+
+        let mut buff = [0u8; 128];
+        let res = do_receive(&mut radio, &mut buff, options);
+
+        assert!(matches!(res, Err(HelperError::Pcap(PcapWriteError::Io(_)))));
+        radio.done();
+    }
 }
