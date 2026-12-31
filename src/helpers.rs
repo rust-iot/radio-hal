@@ -11,21 +11,20 @@ use std::time::SystemTime;
 
 use libc::{self};
 
-#[cfg(not(feature = "defmt"))]
+// helpers are std-only, so always log via `log`
 use log::{debug, info};
-
-#[cfg(feature = "defmt")]
-use defmt::{debug, info};
 
 use clap::Parser;
 use embedded_hal::delay::DelayNs;
 use humantime::Duration as HumanDuration;
 
 use byteorder::{ByteOrder, NetworkEndian};
-use pcap_file::{pcap::PcapHeader, DataLink, PcapWriter};
+use pcap_file::{
+    pcap::{PcapHeader, PcapPacket, PcapWriter},
+    DataLink,
+};
 use rolling_stats::Stats;
 
-use crate::*;
 use crate::{
     blocking::{BlockingError, BlockingOptions, BlockingReceive, BlockingTransmit},
     Power, Receive, ReceiveInfo, Rssi, Transmit,
@@ -189,7 +188,6 @@ impl PcapOptions {
             _ => unimplemented!(),
         };
 
-        #[cfg(any(feature = "log", feature = "defmt"))]
         info!("pcap pipe open, awaiting connection");
 
         // Setup pcap writer and write header
@@ -198,11 +196,13 @@ impl PcapOptions {
             None => None,
             Some(f) => {
                 // Setup pcap header
-                let mut h = PcapHeader::default();
-                h.datalink = DataLink::IEEE802_15_4;
+                let h = PcapHeader {
+                    datalink: DataLink::IEEE802_15_4,
+                    ..Default::default()
+                };
 
                 // Write header
-                let w = PcapWriter::with_header(h, f).expect("Error writing to PCAP file");
+                let w = PcapWriter::with_header(f, h).expect("Error writing to PCAP file");
                 Some(w)
             }
         };
@@ -237,10 +237,7 @@ where
 
             match std::str::from_utf8(&buff[0..n as usize]) {
                 Ok(s) => info!("Received: '{}' info: {:?}", s, i),
-                #[cfg(not(feature = "defmt"))]
                 Err(_) => info!("Received: '{:02x?}' info: {:?}", &buff[0..n as usize], i),
-                #[cfg(feature = "defmt")]
-                Err(_) => info!("Received: '{:?}' info: {:?}", &buff[0..n as usize], i),
             }
 
             if let Some(p) = &mut pcap_writer {
@@ -248,13 +245,8 @@ where
                     .duration_since(SystemTime::UNIX_EPOCH)
                     .unwrap();
 
-                p.write(
-                    t.as_secs() as u32,
-                    t.as_nanos() as u32 % 1_000_000,
-                    &buff[0..n],
-                    n as u32,
-                )
-                .expect("Error writing pcap file");
+                p.write_packet(&PcapPacket::new(t, n as u32, &buff[0..n]))
+                    .expect("Error writing pcap file");
             }
 
             if !options.continuous {
@@ -356,10 +348,7 @@ where
             // Parse out string if possible, otherwise print hex
             match std::str::from_utf8(&buff[0..n as usize]) {
                 Ok(s) => info!("Received: '{}' info: {:?}", s, i),
-                #[cfg(not(feature = "defmt"))]
                 Err(_) => info!("Received: '{:02x?}' info: {:?}", &buff[0..n as usize], i),
-                #[cfg(feature = "defmt")]
-                Err(_) => info!("Received: '{:?}' info: {:?}", &buff[0..n as usize], i),
             }
 
             // Append info if provided

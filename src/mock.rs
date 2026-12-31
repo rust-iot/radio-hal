@@ -7,7 +7,6 @@
 //! ## Copyright 2020-2022 Ryan Kurte
 
 extern crate std;
-use std::convert::Infallible;
 use std::fmt::Debug;
 use std::vec::Vec;
 
@@ -53,7 +52,7 @@ where
     }
 
     pub fn expect(&mut self, expectations: &[Transaction<St, Reg, Ch, Inf, Irq, E>]) {
-        self.inner.expect(expectations);
+        self.inner.update_expectations(expectations);
     }
 
     pub fn next(&mut self) -> Option<Transaction<St, Reg, Ch, Inf, Irq, E>> {

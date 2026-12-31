@@ -60,11 +60,10 @@ impl<E> From<E> for AsyncError<E> {
 /// Async transmit function implemented over `radio::Transmit` and `radio::Power` using the provided `AsyncOptions`
 ///
 #[cfg_attr(
-    feature = "mock",
+    all(feature = "mock", feature = "tokio"),
     doc = r##"
 ```
-extern crate async_std;
-use async_std::task;
+use tokio::runtime::Builder;
 
 # use radio::*;
 # use radio::mock::*;
@@ -76,7 +75,8 @@ use radio::nonblocking::{AsyncTransmit, AsyncOptions};
 #    Transaction::check_transmit(Ok(true)),
 # ]);
 # 
-let res = task::block_on(async {
+let rt = Builder::new_current_thread().build().unwrap();
+let res = rt.block_on(async {
     // Transmit using a future
     radio.async_transmit(&[0xaa, 0xbb], AsyncOptions::default())?.await
 });
@@ -169,11 +169,10 @@ where
 /// Async transmit function implemented over `radio::Transmit` and `radio::Power` using the provided `AsyncOptions`
 ///
 #[cfg_attr(
-    feature = "mock",
+    all(feature = "mock", feature = "tokio", feature = "thiserror"),
     doc = r##"
 ```
-extern crate async_std;
-use async_std::task;
+use tokio::runtime::Builder;
 
 # use radio::*;
 # use radio::mock::*;
@@ -194,7 +193,8 @@ let info = BasicInfo::new(-81, 0);
 let mut buff = [0u8; 128];
 let mut i = BasicInfo::new(0, 0);
 
-let (n, i) = task::block_on(async {
+let rt = Builder::new_current_thread().build()?;
+let (n, i) = rt.block_on(async {
     // Receive using a future
     radio.async_receive(&mut buff, AsyncOptions::default())?.await
 })?;
@@ -292,13 +292,14 @@ where
     }
 }
 
-/// Task waker using async_std task::spawn with a task::sleep.
+/// Task waker using `tokio::spawn` with a `tokio::time::sleep`.
+/// This must be called from within a tokio runtime with the time driver enabled.
 /// Note that this cannot be relied on for accurate timing
-#[cfg(feature = "async-std")]
-pub fn async_std_task_waker(cx: &mut Context, period: Duration) {
+#[cfg(feature = "tokio")]
+pub fn tokio_task_waker(cx: &mut Context, period: Duration) {
     let waker = cx.waker().clone();
-    async_std::task::spawn(async move {
-        async_std::task::sleep(period).await;
+    tokio::spawn(async move {
+        tokio::time::sleep(period).await;
         waker.wake();
     });
 }
