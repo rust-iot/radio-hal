@@ -62,4 +62,6 @@ jobs:
     - name: Test
       run: cargo test
     - name: Test (features)
-      run: cargo test --features std,nonblocking,mock,helpers,tokio,thiserror
+      run: cargo test --features std,nonblocking,mock,helpers,pcap,tokio,thiserror
+    - name: Test (helpers without pcap)
+      run: cargo test --features std,mock,helpers,thiserror
