@@ -4,17 +4,14 @@
 //! poll on completion of operations.
 //!
 //! ## <https://github.com/rust-iot/radio-hal>
-//! ## Copyright 2020-2022 Ryan Kurte
+//! ## Copyright 2020-2026 Ryan Kurte
 
 use core::fmt::Debug;
 use core::time::Duration;
 
 use embedded_hal::delay::DelayNs;
 
-#[cfg(feature = "defmt")]
-use defmt::debug;
-#[cfg(not(feature = "defmt"))]
-use log::debug;
+use crate::log::debug;
 
 #[cfg(feature = "clap")]
 use clap::Parser;

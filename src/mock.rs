@@ -4,13 +4,13 @@
 //! to support network and application level testing.
 //!
 //! ## <https://github.com/rust-iot/radio-hal>
-//! ## Copyright 2020-2022 Ryan Kurte
+//! ## Copyright 2020-2026 Ryan Kurte
 
 extern crate std;
 use std::fmt::Debug;
 use std::vec::Vec;
 
-use log::debug;
+use crate::log::host::debug;
 
 use embedded_hal::delay::DelayNs;
 
