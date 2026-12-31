@@ -2,7 +2,7 @@
 //! Note that this _requires_ use of unstable `feature(generic_associated_types)`
 //!
 //! ## <https://github.com/rust-iot/radio-hal>
-//! ## Copyright 2020-2022 Ryan Kurte
+//! ## Copyright 2020-2026 Ryan Kurte
 
 use core::fmt::Debug;
 use core::future::Future;

@@ -4,7 +4,7 @@
 //! implementations using these traits, and a mock device to support application level testing.
 //!
 //! ## <https://github.com/rust-iot/radio-hal>
-//! ## Copyright 2020-2022 Ryan Kurte
+//! ## Copyright 2020-2026 Ryan Kurte
 
 // Set `no_std` where `std` feature is disabled
 #![cfg_attr(not(feature = "std"), no_std)]
@@ -14,6 +14,8 @@ use core::fmt::Debug;
 
 pub mod blocking;
 pub mod config;
+
+mod log;
 
 #[cfg(feature = "helpers")]
 pub mod helpers;

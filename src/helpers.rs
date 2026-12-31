@@ -1,7 +1,7 @@
 //! Provides common helpers for implementing radio utilities
 //!
 //! ## <https://github.com/rust-iot/radio-hal>
-//! ## Copyright 2020-2022 Ryan Kurte
+//! ## Copyright 2020-2026 Ryan Kurte
 
 #[cfg(all(feature = "pcap", target_family = "unix"))]
 use std::ffi::CString;
@@ -16,7 +16,7 @@ use std::string::String;
 use std::time::SystemTime;
 
 // helpers are std-only, so always log via `log`
-use log::{debug, info};
+use tracing::{debug, info};
 
 use clap::Parser;
 use embedded_hal::delay::DelayNs;
